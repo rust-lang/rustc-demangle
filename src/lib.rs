@@ -90,22 +90,6 @@ enum DemangleStyle<'a> {
 /// assert_eq!(demangle("foo").to_string(), "foo");
 /// ```
 pub fn demangle(mut s: &str) -> Demangle {
-    // During ThinLTO LLVM may import and rename internal symbols, so strip out
-    // those endings first as they're one of the last manglings applied to symbol
-    // names.
-    let llvm = ".llvm.";
-    if let Some(i) = s.find(llvm) {
-        let candidate = &s[i + llvm.len()..];
-        let all_hex = candidate.chars().all(|c| match c {
-            'A'..='F' | '0'..='9' | '@' => true,
-            _ => false,
-        });
-
-        if all_hex {
-            s = &s[..i];
-        }
-    }
-
     let mut suffix = "";
     let mut style = match legacy::demangle(s) {
         Ok((d, s)) => {
@@ -126,15 +110,34 @@ pub fn demangle(mut s: &str) -> Demangle {
         },
     };
 
-    // Output like LLVM IR adds extra period-delimited words. See if
-    // we are in that case and save the trailing words if so.
+    // Accept suffixes that start with `.` or `$` in any demangling style.
+    // They are so-called vendor-specific suffixes.
+    //
+    // For v0 mangling that's specified here:
+    // <https://doc.rust-lang.org/rustc/symbol-mangling/v0.html#vendor-specific-suffix>.
+    //
+    // For legacy mangling, we can take some inspiration from:
+    // <https://itanium-cxx-abi.github.io/cxx-abi/abi.html#mangling>.
     if !suffix.is_empty() {
-        if suffix.starts_with('.') && is_symbol_like(suffix) {
-            // Keep the suffix.
+        if let Some(s) = suffix.strip_prefix('.') {
+            // For example, LLVM may add such suffixes to imported internal symbols during LTO.
+            // Or they can be encountered in LLVM IR.
+
+            if is_symbol_like(s)
+                && s.strip_prefix("llvm.")
+                    .is_none_or(|s| s.chars().any(|c| !matches!(c, 'A'..='F' | '0'..='9' | '@')))
+            {
+                // Keep the suffix.
+                // NOTE(fmease): Having a bespoke heuristic here isn't great. Why not publicly
+                // expose `suffix` so users can decide for themselves what to do with it?
+            } else {
+                // Discard the suffix as suggested by the v0 specification.
+                suffix = "";
+            }
         } else if suffix.starts_with('$') {
-            // Some platforms add $-delimited suffixes (eg. `$tlv$init` for TLS on Linux).
-            // Discard those suffixes, as suggested by the specification:
-            // https://doc.rust-lang.org/rustc/symbol-mangling/v0.html#vendor-specific-suffix
+            // For example, `$tlv$init` may be used for thread-local data on Mach-O.
+
+            // Discard the suffix as suggested by the v0 specification.
             suffix = "";
         } else {
             // Reset the suffix and invalidate the demangling.
@@ -486,33 +489,55 @@ mod tests {
     }
 
     #[test]
-    fn demangle_thinlto() {
-        // One element, no hash.
+    fn demangle_dollar_suffixes() {
+        // Dollar suffixes dropped unconditionally.
+        t_nohash!(
+            "_RNvNvNvCs7qp2U7fqm6G_7mycrate7EXAMPLE7___getit5___KEY$tlv$init",
+            "mycrate::EXAMPLE::__getit::__KEY"
+        );
+        t_nohash!(
+            "_ZN7mycrate23EXAMPLE..__getit..__KEYE$tlv$init",
+            "mycrate::EXAMPLE::__getit::__KEY"
+        );
+    }
+
+    #[test]
+    fn demangle_dot_suffixes_llvm_ir_branch_labels() {
+        // Dot suffixes kept since they look like LLVM IR branch labels.
+        t!("_ZN4core5slice77_$LT$impl$u20$core..ops..index..IndexMut$LT$I$GT$$u20$for$u20$$u5b$T$u5d$$GT$9index_mut17haf9727c2edfbc47bE.exit.i.i", "core::slice::<impl core::ops::index::IndexMut<I> for [T]>::index_mut::haf9727c2edfbc47b.exit.i.i");
+        t_nohash!("_ZN4core5slice77_$LT$impl$u20$core..ops..index..IndexMut$LT$I$GT$$u20$for$u20$$u5b$T$u5d$$GT$9index_mut17haf9727c2edfbc47bE.exit.i.i", "core::slice::<impl core::ops::index::IndexMut<I> for [T]>::index_mut.exit.i.i");
+    }
+
+    #[test]
+    fn demangle_dot_suffixes_thinlto() {
+        // Dot suffixes dropped since they most likely originate from ThinLTO.
         t!("_ZN3fooE.llvm.9D1C9369", "foo");
         t!("_ZN3fooE.llvm.9D1C9369@@16", "foo");
         t_nohash!(
             "_ZN9backtrace3foo17hbb467fcdaea5d79bE.llvm.A5310EB9",
             "backtrace::foo"
         );
+        t_nohash!("_RC3foo.llvm.9D1C9369", "foo");
+        t_nohash!("_RC3foo.llvm.9D1C9369@@16", "foo");
+        t_nohash!("_RNvC9backtrace3foo.llvm.A5310EB9", "backtrace::foo");
     }
 
     #[test]
-    fn demangle_dollar_suffix() {
-        t!(
-            "_RNvNvNvCs7qp2U7fqm6G_7mycrate7EXAMPLE7___getit5___KEY$tlv$init",
-            "mycrate[567e63b0a19c5b38]::EXAMPLE::__getit::__KEY"
+    fn demangle_dot_suffixes() {
+        // Dot suffixes dropped since they don't look like a symbol.
+        t!("_ZN3fooE.llvm moocow", "foo");
+        t!("_RC3foo. \t\x1b[1m", "foo");
+        // FIXME: This should be accepted.
+        t_err!("_ZN3fooE.汉字");
+        // FIXME: This is legal according to the v0 spec but we don't accept it since we require the
+        //        entire string to be ASCII.
+        t_err!("_RC3foo.汉字");
+
+        // Dot suffix kept. From rust-lang/rustc-demangle#27:
+        t_nohash!(
+            "_RNvNtNtNtNtCs92dm3009vxr_4rand4rngs7adapter9reseeding4fork23FORK_HANDLER_REGISTERED.0.0",
+            "rand::rngs::adapter::reseeding::fork::FORK_HANDLER_REGISTERED.0.0"
         );
-    }
-
-    #[test]
-    fn demangle_llvm_ir_branch_labels() {
-        t!("_ZN4core5slice77_$LT$impl$u20$core..ops..index..IndexMut$LT$I$GT$$u20$for$u20$$u5b$T$u5d$$GT$9index_mut17haf9727c2edfbc47bE.exit.i.i", "core::slice::<impl core::ops::index::IndexMut<I> for [T]>::index_mut::haf9727c2edfbc47b.exit.i.i");
-        t_nohash!("_ZN4core5slice77_$LT$impl$u20$core..ops..index..IndexMut$LT$I$GT$$u20$for$u20$$u5b$T$u5d$$GT$9index_mut17haf9727c2edfbc47bE.exit.i.i", "core::slice::<impl core::ops::index::IndexMut<I> for [T]>::index_mut.exit.i.i");
-    }
-
-    #[test]
-    fn demangle_ignores_suffix_that_doesnt_look_like_a_symbol() {
-        t_err!("_ZN3fooE.llvm moocow");
     }
 
     #[test]

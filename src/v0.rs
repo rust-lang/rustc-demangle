@@ -58,6 +58,8 @@ pub fn demangle(s: &str) -> Result<(Demangle, &str), ParseError> {
         _ => return Err(ParseError::Invalid),
     }
 
+    // FIXME: This check is overzealous! Vendor-specific suffixes don't have any character
+    //        restrictions. Strictly speaking, they don't even need to be valid UTF-8.
     // only work with ascii text
     if inner.bytes().any(|c| c & 0x80 != 0) {
         return Err(ParseError::Invalid);
@@ -1482,22 +1484,6 @@ mod tests {
              ((((_, _), (_, _)), ((_, _), (_, _))), (((_, _), (_, _)), ((_, _), (_, _))))), \
              (((((_, _), (_, _)), ((_, _), (_, _))), (((_, _), (_, _)), ((_, _), (_, _)))), \
              ((((_, _), (_, _)), ((_, _), (_, _))), (((_, _), (_, _)), ((_, _), (_, _))))))"
-        );
-    }
-
-    #[test]
-    fn demangle_thinlto() {
-        t_nohash!("_RC3foo.llvm.9D1C9369", "foo");
-        t_nohash!("_RC3foo.llvm.9D1C9369@@16", "foo");
-        t_nohash!("_RNvC9backtrace3foo.llvm.A5310EB9", "backtrace::foo");
-    }
-
-    #[test]
-    fn demangle_extra_suffix() {
-        // From alexcrichton/rustc-demangle#27:
-        t_nohash!(
-            "_RNvNtNtNtNtCs92dm3009vxr_4rand4rngs7adapter9reseeding4fork23FORK_HANDLER_REGISTERED.0.0",
-            "rand::rngs::adapter::reseeding::fork::FORK_HANDLER_REGISTERED.0.0"
         );
     }
 

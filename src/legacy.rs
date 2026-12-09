@@ -63,6 +63,8 @@ pub fn demangle(s: &str) -> Result<(Demangle, &str), ()> {
         return Err(());
     };
 
+    // FIXME: This check is overzealous! Vendor-specific suffixes should not have any character
+    //        restrictions.
     // only work with ascii text
     if inner.bytes().any(|c| c & 0x80 != 0) {
         return Err(());
