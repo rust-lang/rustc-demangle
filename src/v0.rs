@@ -902,6 +902,13 @@ impl<'a, 'b, 's> Printer<'a, 'b, 's> {
     }
 
     fn print_type(&mut self) -> fmt::Result {
+        // The splat feature is unstable and its mangling is subject to change
+        // FIXME(splat):
+        // - for efficiency we might want to use a letter that can't occur in any type, rather than
+        //   taking an unused letter
+        if self.eat(b'w') {
+            self.print("#[rustc_splat] ")?;
+        }
         let tag = parse!(self, next);
 
         if let Some(ty) = basic_type(tag) {
@@ -1076,7 +1083,11 @@ impl<'a, 'b, 's> Printer<'a, 'b, 's> {
             let name = parse!(self, ident);
             self.print(name)?;
             self.print(" = ")?;
-            self.print_type()?;
+            if self.eat(b'K') {
+                self.print_const(false)
+            } else {
+                self.print_type()
+            }?;
         }
 
         if open {
@@ -1353,10 +1364,59 @@ mod tests {
     }
 
     #[test]
+    fn demangle_dyn_trait_assoc_const_binding() {
+        t_nohash_type!("DNtC5krate5Traitp1NKj0_EL_", "dyn krate::Trait<N = 0>");
+    }
+
+    #[test]
     fn demangle_pat_ty() {
         t_nohash_type!("WmRm1_m9_", "u32 is 1..=9");
         t_nohash_type!("WmORm1_m2_Rm5_m6_E", "u32 is 1..=2 | 5..=6");
         assert!(::v0::demangle("_RMC0WmORm1_m2_Rm5_m6_").is_err());
+    }
+
+    #[test]
+    fn demangle_splat() {
+        // Mostly taken from rust-lang/rust/tests/ui/splat/splat-mangling.rs
+        // and rust-lang/rust/tests/ui/splat/splat-mangling-issue-158644.rs
+
+        // Single splatted argument
+        t_nohash!(
+            "_RNvMNtCs5CcWRJzwAYz_4core6optionINtB2_6OptionFwTlEEuE6unwrapCsiksvdpJ6Jnj_14splat_mangling",
+            "<core::option::Option<fn(#[rustc_splat] (i32,))>>::unwrap"
+        );
+        t_nohash!(
+            "_RMNvCsiksvdpJ6Jnj_14splat_mangling4mainINtB0_4TypeFwThmEEuE",
+            "<splat_mangling::main::Type<fn(#[rustc_splat] (u8, u32))>>"
+        );
+        t_nohash!(
+            "_RMs0_NvCsiksvdpJ6Jnj_14splat_mangling4mainINtB3_4TypeFwTThmEEEuE",
+            "<splat_mangling::main::Type<fn(#[rustc_splat] ((u8, u32),))>>"
+        );
+        t_nohash!(
+            "_RMs2_NvCsiksvdpJ6Jnj_14splat_mangling4mainINtB3_4TypePFwTmaEEuE",
+            "<splat_mangling::main::Type<*const fn(#[rustc_splat] (u32, i8))>>"
+        );
+        // Leading splatted argument
+        t_nohash!(
+            "_RMs2_NvCsiksvdpJ6Jnj_14splat_mangling4mainINtB3_4TypeFwTmaEdEuE",
+            "<splat_mangling::main::Type<fn(#[rustc_splat] (u32, i8), f64)>>"
+        );
+        // Trailing splatted argument
+        t_nohash!(
+            "_RMs6_NvCsiksvdpJ6Jnj_14splat_mangling4mainINtB3_4TypeOFmawTdEEuE",
+            "<splat_mangling::main::Type<*mut fn(u32, i8, #[rustc_splat] (f64,))>>"
+        );
+        // Middle splatted argument
+        t_nohash!(
+            "_RMs8_NvCsiksvdpJ6Jnj_14splat_mangling4mainINtB3_4TypeRFmwTafjEdEuE",
+            "<splat_mangling::main::Type<&fn(u32, #[rustc_splat] (i8, f32, usize), f64)>>"
+        );
+        // Splat within splat
+        t_nohash!(
+            "_RMs2_NvCsiksvdpJ6Jnj_14splat_mangling4mainINtB3_4TypeINtNtCsiksvdpJ6Jnj_5alloc5boxed3BoxFmwTFwuEuaEdEuEE",
+            "<splat_mangling::main::Type<alloc::boxed::Box<fn(u32, #[rustc_splat] (fn(#[rustc_splat] ()), i8), f64)>>>"
+        );
     }
 
     #[test]
