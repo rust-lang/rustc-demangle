@@ -200,12 +200,12 @@ mod tests {
 
     macro_rules! t_nohash {
         ($a:expr, $b:expr) => {{
-            assert_eq!(format!("{:#}", ::demangle($a)), $b);
+            assert_eq!(format!("{:#}", crate::demangle($a)), $b);
         }};
     }
 
     fn ok(sym: &str, expected: &str) -> bool {
-        match ::try_demangle(sym) {
+        match crate::try_demangle(sym) {
             Ok(s) => {
                 if s.to_string() == expected {
                     true
@@ -222,12 +222,12 @@ mod tests {
     }
 
     fn ok_err(sym: &str) -> bool {
-        match ::try_demangle(sym) {
+        match crate::try_demangle(sym) {
             Ok(_) => {
                 println!("succeeded in demangling");
                 false
             }
-            Err(_) => ::demangle(sym).to_string() == sym,
+            Err(_) => crate::demangle(sym).to_string() == sym,
         }
     }
 
@@ -260,8 +260,14 @@ mod tests {
             "__ZN5alloc9allocator6Layout9for_value17h02a996811f781011E",
             "alloc::allocator::Layout::for_value::h02a996811f781011"
         );
-        t!("__ZN38_$LT$core..option..Option$LT$T$GT$$GT$6unwrap18_MSG_FILE_LINE_COL17haf7cb8d5824ee659E", "<core::option::Option<T>>::unwrap::_MSG_FILE_LINE_COL::haf7cb8d5824ee659");
-        t!("__ZN4core5slice89_$LT$impl$u20$core..iter..traits..IntoIterator$u20$for$u20$$RF$$u27$a$u20$$u5b$T$u5d$$GT$9into_iter17h450e234d27262170E", "core::slice::<impl core::iter::traits::IntoIterator for &'a [T]>::into_iter::h450e234d27262170");
+        t!(
+            "__ZN38_$LT$core..option..Option$LT$T$GT$$GT$6unwrap18_MSG_FILE_LINE_COL17haf7cb8d5824ee659E",
+            "<core::option::Option<T>>::unwrap::_MSG_FILE_LINE_COL::haf7cb8d5824ee659"
+        );
+        t!(
+            "__ZN4core5slice89_$LT$impl$u20$core..iter..traits..IntoIterator$u20$for$u20$$RF$$u27$a$u20$$u5b$T$u5d$$GT$9into_iter17h450e234d27262170E",
+            "core::slice::<impl core::iter::traits::IntoIterator for &'a [T]>::into_iter::h450e234d27262170"
+        );
     }
 
     #[test]
@@ -313,10 +319,10 @@ mod tests {
 
     #[test]
     fn dont_panic() {
-        ::demangle("_ZN2222222222222222222222EE").to_string();
-        ::demangle("_ZN5*70527e27.ll34csaғE").to_string();
-        ::demangle("_ZN5*70527a54.ll34_$b.1E").to_string();
-        ::demangle(
+        crate::demangle("_ZN2222222222222222222222EE").to_string();
+        crate::demangle("_ZN5*70527e27.ll34csaғE").to_string();
+        crate::demangle("_ZN5*70527a54.ll34_$b.1E").to_string();
+        crate::demangle(
             "\
              _ZN5~saäb4e\n\
              2734cOsbE\n\
@@ -333,7 +339,10 @@ mod tests {
 
     #[test]
     fn handle_assoc_types() {
-        t!("_ZN151_$LT$alloc..boxed..Box$LT$alloc..boxed..FnBox$LT$A$C$$u20$Output$u3d$R$GT$$u20$$u2b$$u20$$u27$a$GT$$u20$as$u20$core..ops..function..FnOnce$LT$A$GT$$GT$9call_once17h69e8f44b3723e1caE", "<alloc::boxed::Box<alloc::boxed::FnBox<A, Output=R> + 'a> as core::ops::function::FnOnce<A>>::call_once::h69e8f44b3723e1ca");
+        t!(
+            "_ZN151_$LT$alloc..boxed..Box$LT$alloc..boxed..FnBox$LT$A$C$$u20$Output$u3d$R$GT$$u20$$u2b$$u20$$u27$a$GT$$u20$as$u20$core..ops..function..FnOnce$LT$A$GT$$GT$9call_once17h69e8f44b3723e1caE",
+            "<alloc::boxed::Box<alloc::boxed::FnBox<A, Output=R> + 'a> as core::ops::function::FnOnce<A>>::call_once::h69e8f44b3723e1ca"
+        );
     }
 
     #[test]
