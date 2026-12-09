@@ -155,34 +155,30 @@ pub fn demangle(s: &str) -> Demangle<'_> {
 
 #[cfg(feature = "std")]
 fn demangle_line(
-    line: &str,
+    mut line: &str,
     output: &mut impl std::io::Write,
     include_hash: bool,
 ) -> std::io::Result<()> {
-    let mut head = 0;
-    while head < line.len() {
+    while !line.is_empty() {
         // Move to the next potential match
-        let next_head = match (line[head..].find("_ZN"), line[head..].find("_R")) {
-            (Some(idx), None) | (None, Some(idx)) => head + idx,
-            (Some(idx1), Some(idx2)) => head + idx1.min(idx2),
+        let next_head = match (line.find("_ZN"), line.find("_R")) {
+            (Some(idx), None) | (None, Some(idx)) => idx,
+            (Some(idx1), Some(idx2)) => idx1.min(idx2),
             (None, None) => {
                 // No more matches...
                 line.len()
             }
         };
-        output.write_all(line[head..next_head].as_bytes())?;
-        head = next_head;
-        // Find the non-matching character.
-        //
-        // If we do not find a character, then until the end of the line is the
-        // thing to demangle.
-        let match_end = line[head..]
-            .find(|ch: char| !(ch == '$' || ch == '.' || ch == '_' || ch.is_ascii_alphanumeric()))
-            .map(|idx| head + idx)
+        output.write_all(line[..next_head].as_bytes())?;
+        line = &line[next_head..];
+        // The thing to demangle is reaches until the first non-matching character
+        // or to the end of the line.
+        let end = line
+            .find(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '$' | '.' | '_'))
             .unwrap_or(line.len());
+        let mangled;
+        (mangled, line) = line.split_at(end);
 
-        let mangled = &line[head..match_end];
-        head = head + mangled.len();
         if let Ok(demangled) = try_demangle(mangled) {
             if include_hash {
                 write!(output, "{}", demangled)?;
@@ -224,9 +220,8 @@ pub fn demangle_stream<R: std::io::BufRead, W: std::io::Write>(
 
 /// Error returned from the `try_demangle` function below when demangling fails.
 #[derive(Debug, Clone)]
-pub struct TryDemangleError {
-    _priv: (),
-}
+#[non_exhaustive]
+pub struct TryDemangleError;
 
 /// The same as `demangle`, except return an `Err` if the string does not appear
 /// to be a Rust symbol, rather than "demangling" the given string as a no-op.
@@ -247,7 +242,7 @@ pub fn try_demangle(s: &str) -> Result<Demangle<'_>, TryDemangleError> {
     if sym.style.is_some() {
         Ok(sym)
     } else {
-        Err(TryDemangleError { _priv: () })
+        Err(TryDemangleError)
     }
 }
 
@@ -259,30 +254,8 @@ impl<'a> Demangle<'a> {
 }
 
 fn is_symbol_like(s: &str) -> bool {
-    s.chars().all(|c| {
-        // Once `char::is_ascii_punctuation` and `char::is_ascii_alphanumeric`
-        // have been stable for long enough, use those instead for clarity
-        is_ascii_alphanumeric(c) || is_ascii_punctuation(c)
-    })
-}
-
-// Copied from the documentation of `char::is_ascii_alphanumeric`
-fn is_ascii_alphanumeric(c: char) -> bool {
-    match c {
-        '\u{0041}'..='\u{005A}' | '\u{0061}'..='\u{007A}' | '\u{0030}'..='\u{0039}' => true,
-        _ => false,
-    }
-}
-
-// Copied from the documentation of `char::is_ascii_punctuation`
-fn is_ascii_punctuation(c: char) -> bool {
-    match c {
-        '\u{0021}'..='\u{002F}'
-        | '\u{003A}'..='\u{0040}'
-        | '\u{005B}'..='\u{0060}'
-        | '\u{007B}'..='\u{007E}' => true,
-        _ => false,
-    }
+    s.chars()
+        .all(|c| c.is_ascii_alphanumeric() || c.is_ascii_punctuation())
 }
 
 impl<'a> fmt::Display for DemangleStyle<'a> {
@@ -602,7 +575,7 @@ mod tests {
     #[cfg(feature = "std")]
     fn demangle_str(input: &str) -> String {
         let mut output = Vec::new();
-        super::demangle_line(input, &mut output, false);
+        let _ = super::demangle_line(input, &mut output, false);
         String::from_utf8(output).unwrap()
     }
 

@@ -35,22 +35,14 @@ pub enum ParseError {
 /// the de-mangled version will be written. If the symbol does not look like
 /// a mangled symbol, the original value will be written instead.
 pub fn demangle(s: &str) -> Result<(Demangle<'_>, &str), ParseError> {
-    // First validate the symbol. If it doesn't look like anything we're
-    // expecting, we just print it literally. Note that we must handle non-Rust
-    // symbols because we could have any function in the backtrace.
-    let inner;
-    if s.len() > 2 && s.starts_with("_R") {
-        inner = &s[2..];
-    } else if s.len() > 1 && s.starts_with('R') {
-        // On Windows, dbghelp strips leading underscores, so we accept "R..."
-        // form too.
-        inner = &s[1..];
-    } else if s.len() > 3 && s.starts_with("__R") {
+    let inner = s
+        .strip_prefix("_R")
+        // On Windows, dbghelp strips leading underscores, so we accept "R..." form, too.
+        .or_else(|| s.strip_prefix('R'))
         // On OSX, symbols are prefixed with an extra _
-        inner = &s[3..];
-    } else {
-        return Err(ParseError::Invalid);
-    }
+        .or_else(|| s.strip_prefix("__R"))
+        .filter(|s| !s.is_empty())
+        .ok_or(ParseError::Invalid)?;
 
     // Paths always start with uppercase characters.
     match inner.as_bytes()[0] {
@@ -544,11 +536,8 @@ impl<'s> Parser<'s> {
         let ident = &self.sym[start..self.next];
 
         if is_punycode {
-            let ident = match ident.bytes().rposition(|b| b == b'_') {
-                Some(i) => Ident {
-                    ascii: &ident[..i],
-                    punycode: &ident[i + 1..],
-                },
+            let ident = match ident.rsplit_once('_') {
+                Some((ascii, punycode)) => Ident { ascii, punycode },
                 None => Ident {
                     ascii: "",
                     punycode: ident,

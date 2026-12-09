@@ -47,21 +47,13 @@ pub struct Demangle<'a> {
 // of other information in our symbols like hashes, version, type information,
 // etc. Additionally, this doesn't handle glue symbols at all.
 pub fn demangle(s: &str) -> Result<(Demangle<'_>, &str), ()> {
-    // First validate the symbol. If it doesn't look like anything we're
-    // expecting, we just print it literally. Note that we must handle non-Rust
-    // symbols because we could have any function in the backtrace.
-    let inner = if s.starts_with("_ZN") {
-        &s[3..]
-    } else if s.starts_with("ZN") {
-        // On Windows, dbghelp strips leading underscores, so we accept "ZN...E"
-        // form too.
-        &s[2..]
-    } else if s.starts_with("__ZN") {
+    let inner = s
+        .strip_prefix("_ZN")
+        // On Windows, dbghelp strips leading underscores, so we accept "ZN...E" form, too.
+        .or_else(|| s.strip_prefix("ZN"))
         // On OSX, symbols are prefixed with an extra _
-        &s[4..]
-    } else {
-        return Err(());
-    };
+        .or_else(|| s.strip_prefix("__ZN"))
+        .ok_or(())?;
 
     // FIXME: This check is overzealous! Vendor-specific suffixes should not have any character
     //        restrictions.
@@ -128,18 +120,16 @@ impl<'a> fmt::Display for Demangle<'a> {
                 rest = &rest[1..];
             }
             loop {
-                if rest.starts_with('.') {
-                    if let Some('.') = rest[1..].chars().next() {
+                if let Some(r) = rest.strip_prefix('.') {
+                    if let Some(r) = r.strip_prefix('.') {
                         f.write_str("::")?;
-                        rest = &rest[2..];
+                        rest = r;
                     } else {
                         f.write_str(".")?;
-                        rest = &rest[1..];
+                        rest = r;
                     }
-                } else if rest.starts_with('$') {
-                    let (escape, after_escape) = if let Some(end) = rest[1..].find('$') {
-                        (&rest[1..=end], &rest[end + 2..])
-                    } else {
+                } else if let Some(r) = rest.strip_prefix('$') {
+                    let Some((escape, after_escape)) = r.split_once('$') else {
                         break;
                     };
 
