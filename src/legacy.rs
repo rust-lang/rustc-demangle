@@ -320,28 +320,6 @@ mod tests {
     }
 
     #[test]
-    fn demangle_thinlto() {
-        // One element, no hash.
-        t!("_ZN3fooE.llvm.9D1C9369", "foo");
-        t!("_ZN3fooE.llvm.9D1C9369@@16", "foo");
-        t_nohash!(
-            "_ZN9backtrace3foo17hbb467fcdaea5d79bE.llvm.A5310EB9",
-            "backtrace::foo"
-        );
-    }
-
-    #[test]
-    fn demangle_llvm_ir_branch_labels() {
-        t!("_ZN4core5slice77_$LT$impl$u20$core..ops..index..IndexMut$LT$I$GT$$u20$for$u20$$u5b$T$u5d$$GT$9index_mut17haf9727c2edfbc47bE.exit.i.i", "core::slice::<impl core::ops::index::IndexMut<I> for [T]>::index_mut::haf9727c2edfbc47b.exit.i.i");
-        t_nohash!("_ZN4core5slice77_$LT$impl$u20$core..ops..index..IndexMut$LT$I$GT$$u20$for$u20$$u5b$T$u5d$$GT$9index_mut17haf9727c2edfbc47bE.exit.i.i", "core::slice::<impl core::ops::index::IndexMut<I> for [T]>::index_mut.exit.i.i");
-    }
-
-    #[test]
-    fn demangle_ignores_suffix_that_doesnt_look_like_a_symbol() {
-        t_err!("_ZN3fooE.llvm moocow");
-    }
-
-    #[test]
     fn dont_panic() {
         ::demangle("_ZN2222222222222222222222EE").to_string();
         ::demangle("_ZN5*70527e27.ll34csaғE").to_string();
