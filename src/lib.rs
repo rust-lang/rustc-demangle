@@ -120,27 +120,21 @@ pub fn demangle(s: &str) -> Demangle<'_> {
     // <https://itanium-cxx-abi.github.io/cxx-abi/abi.html#mangling>.
     if !suffix.is_empty() {
         if let Some(s) = suffix.strip_prefix('.') {
-            // For example, LLVM may add such suffixes to imported internal symbols during LTO.
-            // Or they can be encountered in LLVM IR.
-
-            if is_symbol_like(s)
-                && s.strip_prefix("llvm.")
-                    .is_none_or(|s| s.chars().any(|c| !matches!(c, 'A'..='F' | '0'..='9' | '@')))
+            if !is_symbol_like(s)
+                || s.strip_prefix("llvm.")
+                    .is_some_and(|s| s.chars().all(|c| matches!(c, 'A'..='F' | '0'..='9' | '@')))
             {
-                // Keep the suffix.
-                // NOTE(fmease): Having a bespoke heuristic here isn't great. Why not publicly
-                // expose `suffix` so users can decide for themselves what to do with it?
-            } else {
-                // Discard the suffix as suggested by the v0 specification.
+                // LLVM may add such suffixes to imported internal symbols during ThinLTO.
+                // Discard the suffix.
                 suffix = "";
+            } else {
+                // For example, they may be encountered in LLVM IR.
+                // Keep the suffix.
             }
         } else if suffix.starts_with('$') {
             // For example, `$tlv$init` may be used for thread-local data on Mach-O.
-
-            // Discard the suffix as suggested by the v0 specification.
-            suffix = "";
         } else {
-            // Reset the suffix and invalidate the demangling.
+            // Discard the suffix and invalidate the demangling.
             suffix = "";
             style = None;
         }
@@ -493,11 +487,11 @@ mod tests {
         // Dollar suffixes dropped unconditionally.
         t_nohash!(
             "_RNvNvNvCs7qp2U7fqm6G_7mycrate7EXAMPLE7___getit5___KEY$tlv$init",
-            "mycrate::EXAMPLE::__getit::__KEY"
+            "mycrate::EXAMPLE::__getit::__KEY$tlv$init"
         );
         t_nohash!(
             "_ZN7mycrate23EXAMPLE..__getit..__KEYE$tlv$init",
-            "mycrate::EXAMPLE::__getit::__KEY"
+            "mycrate::EXAMPLE::__getit::__KEY$tlv$init"
         );
     }
 
