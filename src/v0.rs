@@ -35,22 +35,14 @@ pub enum ParseError {
 /// the de-mangled version will be written. If the symbol does not look like
 /// a mangled symbol, the original value will be written instead.
 pub fn demangle(s: &str) -> Result<(Demangle<'_>, &str), ParseError> {
-    // First validate the symbol. If it doesn't look like anything we're
-    // expecting, we just print it literally. Note that we must handle non-Rust
-    // symbols because we could have any function in the backtrace.
-    let inner;
-    if s.len() > 2 && s.starts_with("_R") {
-        inner = &s[2..];
-    } else if s.len() > 1 && s.starts_with('R') {
-        // On Windows, dbghelp strips leading underscores, so we accept "R..."
-        // form too.
-        inner = &s[1..];
-    } else if s.len() > 3 && s.starts_with("__R") {
+    let inner = s
+        .strip_prefix("_R")
+        // On Windows, dbghelp strips leading underscores, so we accept "R..." form, too.
+        .or_else(|| s.strip_prefix('R'))
         // On OSX, symbols are prefixed with an extra _
-        inner = &s[3..];
-    } else {
-        return Err(ParseError::Invalid);
-    }
+        .or_else(|| s.strip_prefix("__R"))
+        .filter(|s| !s.is_empty())
+        .ok_or(ParseError::Invalid)?;
 
     // Paths always start with uppercase characters.
     match inner.as_bytes()[0] {
@@ -292,7 +284,7 @@ impl<'s> HexNibbles<'s> {
 
     /// Decode a UTF-8 byte sequence (with each byte using a pair of nibbles)
     /// into individual `char`s, returning `None` for invalid UTF-8.
-    fn try_parse_str_chars(&self) -> Option<impl Iterator<Item = char> + 's> {
+    fn try_parse_str_chars(&self) -> Option<impl Iterator<Item = char>> {
         if self.nibbles.len() % 2 != 0 {
             return None;
         }
@@ -544,11 +536,8 @@ impl<'s> Parser<'s> {
         let ident = &self.sym[start..self.next];
 
         if is_punycode {
-            let ident = match ident.bytes().rposition(|b| b == b'_') {
-                Some(i) => Ident {
-                    ascii: &ident[..i],
-                    punycode: &ident[i + 1..],
-                },
+            let ident = match ident.rsplit_once('_') {
+                Some((ascii, punycode)) => Ident { ascii, punycode },
                 None => Ident {
                     ascii: "",
                     punycode: ident,
@@ -1293,12 +1282,12 @@ mod tests {
 
     macro_rules! t {
         ($a:expr, $b:expr) => {{
-            assert_eq!(format!("{}", ::demangle($a)), $b);
+            assert_eq!(format!("{}", crate::demangle($a)), $b);
         }};
     }
     macro_rules! t_nohash {
         ($a:expr, $b:expr) => {{
-            assert_eq!(format!("{:#}", ::demangle($a)), $b);
+            assert_eq!(format!("{:#}", crate::demangle($a)), $b);
         }};
     }
     macro_rules! t_nohash_type {
@@ -1372,7 +1361,7 @@ mod tests {
     fn demangle_pat_ty() {
         t_nohash_type!("WmRm1_m9_", "u32 is 1..=9");
         t_nohash_type!("WmORm1_m2_Rm5_m6_E", "u32 is 1..=2 | 5..=6");
-        assert!(::v0::demangle("_RMC0WmORm1_m2_Rm5_m6_").is_err());
+        assert!(crate::v0::demangle("_RMC0WmORm1_m2_Rm5_m6_").is_err());
     }
 
     #[test]
@@ -1539,7 +1528,9 @@ mod tests {
         // Also, because the `p` (`_`) type is after all of the starts of the
         // backrefs, it can be replaced with any other type, independently.
         t_nohash_type!(
-            concat!("TTTTTT", "p", "B8_E", "B7_E", "B6_E", "B5_E", "B4_E", "B3_E"),
+            concat!(
+                "TTTTTT", "p", "B8_E", "B7_E", "B6_E", "B5_E", "B4_E", "B3_E"
+            ),
             "((((((_, _), (_, _)), ((_, _), (_, _))), (((_, _), (_, _)), ((_, _), (_, _)))), \
              ((((_, _), (_, _)), ((_, _), (_, _))), (((_, _), (_, _)), ((_, _), (_, _))))), \
              (((((_, _), (_, _)), ((_, _), (_, _))), (((_, _), (_, _)), ((_, _), (_, _)))), \
@@ -1562,7 +1553,7 @@ mod tests {
         }
 
         assert_contains!(
-            ::demangle(
+            crate::demangle(
                 "RIC20tRYIMYNRYFG05_EB5_B_B6_RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR\
         RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRB_E",
             )
@@ -1619,6 +1610,9 @@ mod tests {
         // Close the `I` at the start.
         sym.push('E');
 
-        assert_contains!(::demangle(&sym).to_string(), "{recursion limit reached}");
+        assert_contains!(
+            crate::demangle(&sym).to_string(),
+            "{recursion limit reached}"
+        );
     }
 }

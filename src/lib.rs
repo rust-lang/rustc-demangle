@@ -149,34 +149,30 @@ pub fn demangle(s: &str) -> Demangle<'_> {
 
 #[cfg(feature = "std")]
 fn demangle_line(
-    line: &str,
+    mut line: &str,
     output: &mut impl std::io::Write,
     include_hash: bool,
 ) -> std::io::Result<()> {
-    let mut head = 0;
-    while head < line.len() {
+    while !line.is_empty() {
         // Move to the next potential match
-        let next_head = match (line[head..].find("_ZN"), line[head..].find("_R")) {
-            (Some(idx), None) | (None, Some(idx)) => head + idx,
-            (Some(idx1), Some(idx2)) => head + idx1.min(idx2),
+        let next_head = match (line.find("_ZN"), line.find("_R")) {
+            (Some(idx), None) | (None, Some(idx)) => idx,
+            (Some(idx1), Some(idx2)) => idx1.min(idx2),
             (None, None) => {
                 // No more matches...
                 line.len()
             }
         };
-        output.write_all(line[head..next_head].as_bytes())?;
-        head = next_head;
-        // Find the non-matching character.
-        //
-        // If we do not find a character, then until the end of the line is the
-        // thing to demangle.
-        let match_end = line[head..]
-            .find(|ch: char| !(ch == '$' || ch == '.' || ch == '_' || ch.is_ascii_alphanumeric()))
-            .map(|idx| head + idx)
+        output.write_all(line[..next_head].as_bytes())?;
+        line = &line[next_head..];
+        // The thing to demangle is reaches until the first non-matching character
+        // or to the end of the line.
+        let end = line
+            .find(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '$' | '.' | '_'))
             .unwrap_or(line.len());
+        let mangled;
+        (mangled, line) = line.split_at(end);
 
-        let mangled = &line[head..match_end];
-        head = head + mangled.len();
         if let Ok(demangled) = try_demangle(mangled) {
             if include_hash {
                 write!(output, "{}", demangled)?;
@@ -218,9 +214,8 @@ pub fn demangle_stream<R: std::io::BufRead, W: std::io::Write>(
 
 /// Error returned from the `try_demangle` function below when demangling fails.
 #[derive(Debug, Clone)]
-pub struct TryDemangleError {
-    _priv: (),
-}
+#[non_exhaustive]
+pub struct TryDemangleError;
 
 /// The same as `demangle`, except return an `Err` if the string does not appear
 /// to be a Rust symbol, rather than "demangling" the given string as a no-op.
@@ -241,7 +236,7 @@ pub fn try_demangle(s: &str) -> Result<Demangle<'_>, TryDemangleError> {
     if sym.style.is_some() {
         Ok(sym)
     } else {
-        Err(TryDemangleError { _priv: () })
+        Err(TryDemangleError)
     }
 }
 
@@ -253,30 +248,8 @@ impl<'a> Demangle<'a> {
 }
 
 fn is_symbol_like(s: &str) -> bool {
-    s.chars().all(|c| {
-        // Once `char::is_ascii_punctuation` and `char::is_ascii_alphanumeric`
-        // have been stable for long enough, use those instead for clarity
-        is_ascii_alphanumeric(c) || is_ascii_punctuation(c)
-    })
-}
-
-// Copied from the documentation of `char::is_ascii_alphanumeric`
-fn is_ascii_alphanumeric(c: char) -> bool {
-    match c {
-        '\u{0041}'..='\u{005A}' | '\u{0061}'..='\u{007A}' | '\u{0030}'..='\u{0039}' => true,
-        _ => false,
-    }
-}
-
-// Copied from the documentation of `char::is_ascii_punctuation`
-fn is_ascii_punctuation(c: char) -> bool {
-    match c {
-        '\u{0021}'..='\u{002F}'
-        | '\u{003A}'..='\u{0040}'
-        | '\u{005B}'..='\u{0060}'
-        | '\u{007B}'..='\u{007E}' => true,
-        _ => false,
-    }
+    s.chars()
+        .all(|c| c.is_ascii_alphanumeric() || c.is_ascii_punctuation())
 }
 
 impl<'a> fmt::Display for DemangleStyle<'a> {
@@ -431,8 +404,14 @@ mod tests {
             "__ZN5alloc9allocator6Layout9for_value17h02a996811f781011E",
             "alloc::allocator::Layout::for_value::h02a996811f781011"
         );
-        t!("__ZN38_$LT$core..option..Option$LT$T$GT$$GT$6unwrap18_MSG_FILE_LINE_COL17haf7cb8d5824ee659E", "<core::option::Option<T>>::unwrap::_MSG_FILE_LINE_COL::haf7cb8d5824ee659");
-        t!("__ZN4core5slice89_$LT$impl$u20$core..iter..traits..IntoIterator$u20$for$u20$$RF$$u27$a$u20$$u5b$T$u5d$$GT$9into_iter17h450e234d27262170E", "core::slice::<impl core::iter::traits::IntoIterator for &'a [T]>::into_iter::h450e234d27262170");
+        t!(
+            "__ZN38_$LT$core..option..Option$LT$T$GT$$GT$6unwrap18_MSG_FILE_LINE_COL17haf7cb8d5824ee659E",
+            "<core::option::Option<T>>::unwrap::_MSG_FILE_LINE_COL::haf7cb8d5824ee659"
+        );
+        t!(
+            "__ZN4core5slice89_$LT$impl$u20$core..iter..traits..IntoIterator$u20$for$u20$$RF$$u27$a$u20$$u5b$T$u5d$$GT$9into_iter17h450e234d27262170E",
+            "core::slice::<impl core::iter::traits::IntoIterator for &'a [T]>::into_iter::h450e234d27262170"
+        );
     }
 
     #[test]
@@ -498,8 +477,14 @@ mod tests {
     #[test]
     fn demangle_dot_suffixes_llvm_ir_branch_labels() {
         // Dot suffixes kept since they look like LLVM IR branch labels.
-        t!("_ZN4core5slice77_$LT$impl$u20$core..ops..index..IndexMut$LT$I$GT$$u20$for$u20$$u5b$T$u5d$$GT$9index_mut17haf9727c2edfbc47bE.exit.i.i", "core::slice::<impl core::ops::index::IndexMut<I> for [T]>::index_mut::haf9727c2edfbc47b.exit.i.i");
-        t_nohash!("_ZN4core5slice77_$LT$impl$u20$core..ops..index..IndexMut$LT$I$GT$$u20$for$u20$$u5b$T$u5d$$GT$9index_mut17haf9727c2edfbc47bE.exit.i.i", "core::slice::<impl core::ops::index::IndexMut<I> for [T]>::index_mut.exit.i.i");
+        t!(
+            "_ZN4core5slice77_$LT$impl$u20$core..ops..index..IndexMut$LT$I$GT$$u20$for$u20$$u5b$T$u5d$$GT$9index_mut17haf9727c2edfbc47bE.exit.i.i",
+            "core::slice::<impl core::ops::index::IndexMut<I> for [T]>::index_mut::haf9727c2edfbc47b.exit.i.i"
+        );
+        t_nohash!(
+            "_ZN4core5slice77_$LT$impl$u20$core..ops..index..IndexMut$LT$I$GT$$u20$for$u20$$u5b$T$u5d$$GT$9index_mut17haf9727c2edfbc47bE.exit.i.i",
+            "core::slice::<impl core::ops::index::IndexMut<I> for [T]>::index_mut.exit.i.i"
+        );
     }
 
     #[test]
@@ -556,7 +541,10 @@ mod tests {
 
     #[test]
     fn handle_assoc_types() {
-        t!("_ZN151_$LT$alloc..boxed..Box$LT$alloc..boxed..FnBox$LT$A$C$$u20$Output$u3d$R$GT$$u20$$u2b$$u20$$u27$a$GT$$u20$as$u20$core..ops..function..FnOnce$LT$A$GT$$GT$9call_once17h69e8f44b3723e1caE", "<alloc::boxed::Box<alloc::boxed::FnBox<A, Output=R> + 'a> as core::ops::function::FnOnce<A>>::call_once::h69e8f44b3723e1ca");
+        t!(
+            "_ZN151_$LT$alloc..boxed..Box$LT$alloc..boxed..FnBox$LT$A$C$$u20$Output$u3d$R$GT$$u20$$u2b$$u20$$u27$a$GT$$u20$as$u20$core..ops..function..FnOnce$LT$A$GT$$GT$9call_once17h69e8f44b3723e1caE",
+            "<alloc::boxed::Box<alloc::boxed::FnBox<A, Output=R> + 'a> as core::ops::function::FnOnce<A>>::call_once::h69e8f44b3723e1ca"
+        );
     }
 
     #[test]
@@ -596,7 +584,7 @@ mod tests {
     #[cfg(feature = "std")]
     fn demangle_str(input: &str) -> String {
         let mut output = Vec::new();
-        super::demangle_line(input, &mut output, false);
+        let _ = super::demangle_line(input, &mut output, false);
         String::from_utf8(output).unwrap()
     }
 
@@ -613,7 +601,9 @@ mod tests {
     #[cfg(feature = "std")]
     fn interleaved_new_legacy() {
         assert_eq!(
-            demangle_str("_ZN3fooE.llvm moocow _RNvMNtNtNtNtCs8a2262Dv4r_3mio3sys4unix8selector5epollNtB2_8Selector6select _ZN3fooE.llvm"),
+            demangle_str(
+                "_ZN3fooE.llvm moocow _RNvMNtNtNtNtCs8a2262Dv4r_3mio3sys4unix8selector5epollNtB2_8Selector6select _ZN3fooE.llvm"
+            ),
             "foo.llvm moocow <mio::sys::unix::selector::epoll::Selector>::select foo.llvm"
         );
     }
