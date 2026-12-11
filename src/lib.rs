@@ -155,15 +155,16 @@ fn demangle_line(
 ) -> std::io::Result<()> {
     let mut head = 0;
     while head < line.len() {
-        // Move to the next potential match
-        let next_head = match (line[head..].find("_ZN"), line[head..].find("_R")) {
-            (Some(idx), None) | (None, Some(idx)) => head + idx,
-            (Some(idx1), Some(idx2)) => head + idx1.min(idx2),
-            (None, None) => {
-                // No more matches...
-                line.len()
-            }
-        };
+        // Find either prefix in one pass so a line with only one kind of
+        // symbol does not repeatedly scan the remaining text for the other.
+        let rest = &line[head..];
+        let next_head = rest
+            .match_indices('_')
+            .find(|&(i, _)| {
+                let suffix = &rest[i + 1..];
+                suffix.starts_with("ZN") || suffix.starts_with('R')
+            })
+            .map_or(line.len(), |(i, _)| head + i);
         output.write_all(line[head..next_head].as_bytes())?;
         head = next_head;
         // Find the non-matching character.
@@ -606,6 +607,15 @@ mod tests {
         assert_eq!(
             demangle_str("_ZN3fooE.llvm moocow _ZN3fooE.llvm"),
             "foo.llvm moocow foo.llvm"
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "std")]
+    fn skip_unrelated_underscores_and_keep_incomplete_prefixes() {
+        assert_eq!(
+            demangle_str("préfixe_other _ZN3fooE _RC3bar _Z _ZN _R"),
+            "préfixe_other foo bar _Z _ZN _R"
         );
     }
 
