@@ -35,7 +35,7 @@ pub enum ParseError {
 /// This function will take a **mangled** symbol and return a value. When printed,
 /// the de-mangled version will be written. If the symbol does not look like
 /// a mangled symbol, the original value will be written instead.
-pub fn demangle(s: &str) -> Result<(Demangle, &str), ParseError> {
+pub fn demangle(s: &str) -> Result<(Demangle<'_>, &str), ParseError> {
     // First validate the symbol. If it doesn't look like anything we're
     // expecting, we just print it literally. Note that we must handle non-Rust
     // symbols because we could have any function in the backtrace.
@@ -59,6 +59,8 @@ pub fn demangle(s: &str) -> Result<(Demangle, &str), ParseError> {
         _ => return Err(ParseError::Invalid),
     }
 
+    // FIXME: This check is overzealous! Vendor-specific suffixes don't have any character
+    //        restrictions. Strictly speaking, they don't even need to be valid UTF-8.
     // only work with ascii text
     if inner.bytes().any(|c| c & 0x80 != 0) {
         return Err(ParseError::Invalid);
@@ -942,9 +944,8 @@ impl<'a, 'b, 's> Printer<'a, 'b, 's> {
         // FIXME(splat):
         // - for efficiency we might want to use a letter that can't occur in any type, rather than
         //   taking an unused letter
-        // - splat isn't implemented for legacy mangling
         if self.eat(b'w') {
-            self.print("#[splat] ")?;
+            self.print("#[rustc_splat] ")?;
         }
         let tag = parse!(self, next);
 
@@ -1414,25 +1415,45 @@ mod tests {
 
     #[test]
     fn demangle_splat() {
+        // Mostly taken from rust-lang/rust/tests/ui/splat/splat-mangling.rs
+        // and rust-lang/rust/tests/ui/splat/splat-mangling-issue-158644.rs
+
+        // Single splatted argument
         t_nohash!(
             "_RNvMNtCs5CcWRJzwAYz_4core6optionINtB2_6OptionFwTlEEuE6unwrapCsiksvdpJ6Jnj_14splat_mangling",
-            "<core::option::Option<fn(#[splat] (i32,))>>::unwrap"
+            "<core::option::Option<fn(#[rustc_splat] (i32,))>>::unwrap"
         );
         t_nohash!(
             "_RMNvCsiksvdpJ6Jnj_14splat_mangling4mainINtB0_4TypeFwThmEEuE",
-            "<splat_mangling::main::Type<fn(#[splat] (u8, u32))>>"
+            "<splat_mangling::main::Type<fn(#[rustc_splat] (u8, u32))>>"
         );
         t_nohash!(
             "_RMs0_NvCsiksvdpJ6Jnj_14splat_mangling4mainINtB3_4TypeFwTThmEEEuE",
-            "<splat_mangling::main::Type<fn(#[splat] ((u8, u32),))>>"
+            "<splat_mangling::main::Type<fn(#[rustc_splat] ((u8, u32),))>>"
         );
         t_nohash!(
             "_RMs2_NvCsiksvdpJ6Jnj_14splat_mangling4mainINtB3_4TypePFwTmaEEuE",
-            "<splat_mangling::main::Type<*const fn(#[splat] (u32, i8))>>"
+            "<splat_mangling::main::Type<*const fn(#[rustc_splat] (u32, i8))>>"
         );
+        // Leading splatted argument
         t_nohash!(
-            "_RMs4_NvCsiksvdpJ6Jnj_14splat_mangling4mainINtB3_4TypeFwTmaEdEuE",
-            "<splat_mangling::main::Type<fn(#[splat] (u32, i8), f64)>>"
+            "_RMs2_NvCsiksvdpJ6Jnj_14splat_mangling4mainINtB3_4TypeFwTmaEdEuE",
+            "<splat_mangling::main::Type<fn(#[rustc_splat] (u32, i8), f64)>>"
+        );
+        // Trailing splatted argument
+        t_nohash!(
+            "_RMs6_NvCsiksvdpJ6Jnj_14splat_mangling4mainINtB3_4TypeOFmawTdEEuE",
+            "<splat_mangling::main::Type<*mut fn(u32, i8, #[rustc_splat] (f64,))>>"
+        );
+        // Middle splatted argument
+        t_nohash!(
+            "_RMs8_NvCsiksvdpJ6Jnj_14splat_mangling4mainINtB3_4TypeRFmwTafjEdEuE",
+            "<splat_mangling::main::Type<&fn(u32, #[rustc_splat] (i8, f32, usize), f64)>>"
+        );
+        // Splat within splat
+        t_nohash!(
+            "_RMs2_NvCsiksvdpJ6Jnj_14splat_mangling4mainINtB3_4TypeINtNtCsiksvdpJ6Jnj_5alloc5boxed3BoxFmwTFwuEuaEdEuEE",
+            "<splat_mangling::main::Type<alloc::boxed::Box<fn(u32, #[rustc_splat] (fn(#[rustc_splat] ()), i8), f64)>>>"
         );
     }
 
@@ -1561,22 +1582,6 @@ mod tests {
              ((((_, _), (_, _)), ((_, _), (_, _))), (((_, _), (_, _)), ((_, _), (_, _))))), \
              (((((_, _), (_, _)), ((_, _), (_, _))), (((_, _), (_, _)), ((_, _), (_, _)))), \
              ((((_, _), (_, _)), ((_, _), (_, _))), (((_, _), (_, _)), ((_, _), (_, _))))))"
-        );
-    }
-
-    #[test]
-    fn demangle_thinlto() {
-        t_nohash!("_RC3foo.llvm.9D1C9369", "foo");
-        t_nohash!("_RC3foo.llvm.9D1C9369@@16", "foo");
-        t_nohash!("_RNvC9backtrace3foo.llvm.A5310EB9", "backtrace::foo");
-    }
-
-    #[test]
-    fn demangle_extra_suffix() {
-        // From alexcrichton/rustc-demangle#27:
-        t_nohash!(
-            "_RNvNtNtNtNtCs92dm3009vxr_4rand4rngs7adapter9reseeding4fork23FORK_HANDLER_REGISTERED.0.0",
-            "rand::rngs::adapter::reseeding::fork::FORK_HANDLER_REGISTERED.0.0"
         );
     }
 

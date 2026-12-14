@@ -46,7 +46,7 @@ pub struct Demangle<'a> {
 // Note that this demangler isn't quite as fancy as it could be. We have lots
 // of other information in our symbols like hashes, version, type information,
 // etc. Additionally, this doesn't handle glue symbols at all.
-pub fn demangle(s: &str) -> Result<(Demangle, &str), ()> {
+pub fn demangle(s: &str) -> Result<(Demangle<'_>, &str), ()> {
     // First validate the symbol. If it doesn't look like anything we're
     // expecting, we just print it literally. Note that we must handle non-Rust
     // symbols because we could have any function in the backtrace.
@@ -63,6 +63,8 @@ pub fn demangle(s: &str) -> Result<(Demangle, &str), ()> {
         return Err(());
     };
 
+    // FIXME: This check is overzealous! Vendor-specific suffixes should not have any character
+    //        restrictions.
     // only work with ascii text
     if inner.bytes().any(|c| c & 0x80 != 0) {
         return Err(());
@@ -320,28 +322,6 @@ mod tests {
     }
 
     #[test]
-    fn demangle_thinlto() {
-        // One element, no hash.
-        t!("_ZN3fooE.llvm.9D1C9369", "foo");
-        t!("_ZN3fooE.llvm.9D1C9369@@16", "foo");
-        t_nohash!(
-            "_ZN9backtrace3foo17hbb467fcdaea5d79bE.llvm.A5310EB9",
-            "backtrace::foo"
-        );
-    }
-
-    #[test]
-    fn demangle_llvm_ir_branch_labels() {
-        t!("_ZN4core5slice77_$LT$impl$u20$core..ops..index..IndexMut$LT$I$GT$$u20$for$u20$$u5b$T$u5d$$GT$9index_mut17haf9727c2edfbc47bE.exit.i.i", "core::slice::<impl core::ops::index::IndexMut<I> for [T]>::index_mut::haf9727c2edfbc47b.exit.i.i");
-        t_nohash!("_ZN4core5slice77_$LT$impl$u20$core..ops..index..IndexMut$LT$I$GT$$u20$for$u20$$u5b$T$u5d$$GT$9index_mut17haf9727c2edfbc47bE.exit.i.i", "core::slice::<impl core::ops::index::IndexMut<I> for [T]>::index_mut.exit.i.i");
-    }
-
-    #[test]
-    fn demangle_ignores_suffix_that_doesnt_look_like_a_symbol() {
-        t_err!("_ZN3fooE.llvm moocow");
-    }
-
-    #[test]
     fn dont_panic() {
         ::demangle("_ZN2222222222222222222222EE").to_string();
         ::demangle("_ZN5*70527e27.ll34csaғE").to_string();
@@ -387,6 +367,42 @@ mod tests {
         t_nohash!(
             "_ZN11issue_609253foo37Foo$LT$issue_60925..llv$u6d$..Foo$GT$3foo17h059a991a004536adE",
             "issue_60925::foo::Foo<issue_60925::llvm::Foo>::foo"
+        );
+    }
+
+    #[test]
+    fn demangle_splat() {
+        // Mostly taken from rust-lang/rust/tests/ui/splat/splat-mangling.rs
+        // and rust-lang/rust/tests/ui/splat/splat-mangling-issue-158644.rs
+
+        // Single splatted argument
+        t_nohash!(
+            "_ZN14splat_mangling4main69Type$LT$fn$LP$$u23$$u5b$rustc_splat$u5d$$u20$$LP$u8$C$u32$RP$$RP$$GT$17hffffffffffffffffE",
+            "splat_mangling::main::Type<fn(#[rustc_splat] (u8,u32))>"
+        );
+        t_nohash!(
+            "_ZN14splat_mangling4main83Type$LT$$BP$const$u20$fn$LP$$u23$$u5b$rustc_splat$u5d$$u20$$LP$u32$C$i8$RP$$RP$$GT$17hffffffffffffffffE",
+            "splat_mangling::main::Type<*const fn(#[rustc_splat] (u32,i8))>"
+        );
+        // Leading splatted argument
+        t_nohash!(
+            "_ZN14splat_mangling4main75Type$LT$fn$LP$$u23$$u5b$rustc_splat$u5d$$u20$$LP$u32$C$i8$RP$$C$f64$RP$$GT$17hffffffffffffffffE",
+            "splat_mangling::main::Type<fn(#[rustc_splat] (u32,i8),f64)>"
+        );
+        // Trailing splatted argument
+        t_nohash!(
+            "_ZN14splat_mangling4main90Type$LT$$BP$mut$u20$fn$LP$u32$C$i8$C$$u23$$u5b$rustc_splat$u5d$$u20$$LP$f64$C$$RP$$RP$$GT$17hffffffffffffffffE",
+            "splat_mangling::main::Type<*mut fn(u32,i8,#[rustc_splat] (f64,))>"
+        );
+        // Middle splatted argument
+        t_nohash!(
+            "_ZN14splat_mangling4main93Type$LT$$RF$fn$LP$u32$C$$u23$$u5b$rustc_splat$u5d$$u20$$LP$i8$C$f32$C$usize$RP$$C$f64$RP$$GT$17hffffffffffffffffE",
+            "splat_mangling::main::Type<&fn(u32,#[rustc_splat] (i8,f32,usize),f64)>"
+        );
+        // Splat within splat
+        t_nohash!(
+            "_ZN14splat_mangling4main152Type$LT$alloc..boxed..Box$LT$fn$LP$u32$C$$u23$$u5b$rustc_splat$u5d$$u20$$LP$fn$LP$$u23$$u5b$rustc_splat$u5d$$u20$$LP$$RP$$RP$$C$i8$RP$$C$f64$RP$$GT$$GT$17hffffffffffffffffE",
+            "splat_mangling::main::Type<alloc::boxed::Box<fn(u32,#[rustc_splat] (fn(#[rustc_splat] ()),i8),f64)>>"
         );
     }
 }
