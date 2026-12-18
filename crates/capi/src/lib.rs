@@ -1,7 +1,36 @@
 extern crate rustc_demangle;
 
+use std::ffi::CStr;
 use std::io::Write;
 use std::os::raw::{c_char, c_int};
+
+fn parse(mangled: &CStr) -> Option<rustc_demangle::Demangle<'_>> {
+    rustc_demangle::try_demangle(mangled.to_str().ok()?).ok()
+}
+
+/// Returns the required buffer size in bytes, including the terminating NUL,
+/// or zero if the input is not a Rust symbol.
+///
+/// # Safety
+/// The input must point to a valid NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn rustc_demangle_size(mangled: *const c_char) -> usize {
+    use std::fmt::{self, Write};
+
+    struct Size(usize);
+    impl fmt::Write for Size {
+        fn write_str(&mut self, s: &str) -> fmt::Result {
+            self.0 += s.len();
+            Ok(())
+        }
+    }
+
+    let mut size = Size(0);
+    match parse(CStr::from_ptr(mangled)) {
+        Some(symbol) if write!(size, "{:#}\0", symbol).is_ok() => size.0,
+        _ => 0,
+    }
+}
 
 /// C-style interface for demangling.
 /// Demangles symbol given in `mangled` argument into `out` buffer
@@ -16,19 +45,15 @@ pub unsafe extern "C" fn rustc_demangle(
     out: *mut c_char,
     out_size: usize,
 ) -> c_int {
-    let mangled_str = match std::ffi::CStr::from_ptr(mangled).to_str() {
-        Ok(s) => s,
-        Err(_) => return 0,
-    };
-    match rustc_demangle::try_demangle(mangled_str) {
-        Ok(demangle) => {
+    match parse(CStr::from_ptr(mangled)) {
+        Some(demangle) => {
             let mut out_slice = std::slice::from_raw_parts_mut(out as *mut u8, out_size);
             match write!(out_slice, "{:#}\0", demangle) {
                 Ok(_) => return 1,
                 Err(_) => return 0,
             }
         }
-        Err(_) => return 0,
+        None => return 0,
     }
 }
 
@@ -36,6 +61,35 @@ pub unsafe extern "C" fn rustc_demangle(
 mod tests {
     use std;
     use std::os::raw::c_char;
+
+    #[test]
+    fn demangle_size() {
+        for &(input, expected) in &[
+            ("_ZN4testE\0", "test\0"),
+            ("_ZN7$u20ac$E\0", "€\0"),
+            ("_ZN4test17h1234567890abcdefE\0", "test\0"),
+        ] {
+            let name = input.as_ptr() as *const c_char;
+            let size = unsafe { super::rustc_demangle_size(name) };
+            assert_eq!(size, expected.len());
+            let mut out = vec![0u8; size];
+            let ptr = out.as_mut_ptr() as *mut c_char;
+            unsafe {
+                assert_eq!(super::rustc_demangle(name, ptr, size - 1), 0);
+                assert_eq!(super::rustc_demangle(name, ptr, size), 1);
+            }
+            assert_eq!(out, expected.as_bytes());
+        }
+    }
+
+    #[test]
+    fn demangle_size_invalid() {
+        for input in &[&b"not a symbol\0"[..], &b"\xff\0"[..]] {
+            let name = input.as_ptr() as *const c_char;
+            assert_eq!(unsafe { super::rustc_demangle_size(name) }, 0);
+        }
+    }
+
     #[test]
     fn demangle_c_str_large() {
         let mangled = "_ZN4testE\0";

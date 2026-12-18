@@ -30,6 +30,10 @@ You'll then find `target/release/librustc_demangle.a` and
 platform). These objects implement the interface specified in
 `crates/capi/include/rustc_demangle.h`.
 
+If `rustc_demangle` returns zero, call `rustc_demangle_size(mangled)` to
+distinguish an invalid symbol (zero) from a short buffer. A positive result
+is the required number of bytes, including the terminating NUL.
+
 If your build system does not support Rust, there is also a mostly-identical
 C version in the `crates/native-c` which you can use via copy-paste or as
 a git submodule. Read `crates/native-c/README.md` for more details. It is
