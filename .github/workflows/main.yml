@@ -8,12 +8,14 @@ jobs:
     strategy:
       matrix:
         rust: [stable, beta, nightly]
+    env:
+      MATRIX_RUST: ${{ matrix.rust }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - name: Install Rust
-      run: rustup update ${{ matrix.rust }} && rustup default ${{ matrix.rust }}
+      run: rustup update ${MATRIX_RUST} && rustup default ${MATRIX_RUST}
     - run: cargo build --all
     - run: cargo test --all
     - run: cd crates/native-c && cargo test --all
