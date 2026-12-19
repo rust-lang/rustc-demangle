@@ -253,30 +253,7 @@ impl<'a> Demangle<'a> {
 }
 
 fn is_symbol_like(s: &str) -> bool {
-    s.chars().all(|c| {
-        // Once `char::is_ascii_punctuation` and `char::is_ascii_alphanumeric`
-        // have been stable for long enough, use those instead for clarity
-        is_ascii_alphanumeric(c) || is_ascii_punctuation(c)
-    })
-}
-
-// Copied from the documentation of `char::is_ascii_alphanumeric`
-fn is_ascii_alphanumeric(c: char) -> bool {
-    match c {
-        '\u{0041}'..='\u{005A}' | '\u{0061}'..='\u{007A}' | '\u{0030}'..='\u{0039}' => true,
-        _ => false,
-    }
-}
-
-// Copied from the documentation of `char::is_ascii_punctuation`
-fn is_ascii_punctuation(c: char) -> bool {
-    match c {
-        '\u{0021}'..='\u{002F}'
-        | '\u{003A}'..='\u{0040}'
-        | '\u{005B}'..='\u{0060}'
-        | '\u{007B}'..='\u{007E}' => true,
-        _ => false,
-    }
+    s.bytes().all(|b| !b.is_ascii_control() && b != b' ')
 }
 
 impl<'a> fmt::Display for DemangleStyle<'a> {
@@ -483,8 +460,16 @@ mod tests {
     }
 
     #[test]
+    fn non_ascii_outside_suffix() {
+        t_err!("_RC3foé");
+        t_err!("_RC3foo汉字");
+        t_err!("_ZN3foéE.汉字");
+    }
+
+    #[test]
     fn demangle_dollar_suffixes() {
-        // Dollar suffixes dropped unconditionally.
+        t!("_RC3foo$試験", "foo$試験");
+        t!("_ZN3fooE$試験", "foo$試験");
         t_nohash!(
             "_RNvNvNvCs7qp2U7fqm6G_7mycrate7EXAMPLE7___getit5___KEY$tlv$init",
             "mycrate::EXAMPLE::__getit::__KEY$tlv$init"
@@ -521,11 +506,11 @@ mod tests {
         // Dot suffixes dropped since they don't look like a symbol.
         t!("_ZN3fooE.llvm moocow", "foo");
         t!("_RC3foo. \t\x1b[1m", "foo");
-        // FIXME: This should be accepted.
-        t_err!("_ZN3fooE.汉字");
-        // FIXME: This is legal according to the v0 spec but we don't accept it since we require the
-        //        entire string to be ASCII.
-        t_err!("_RC3foo.汉字");
+        t!("_ZN3fooE.汉字", "foo.汉字");
+        t!("_RC3foo.汉字", "foo.汉字");
+        t!("_RC3foo.part.汉字", "foo.part.汉字");
+        t!("_RC3foo.汉 字", "foo");
+        t!("_RC3foo.汉字.llvm.AA", "foo.汉字.llvm.AA");
 
         // Dot suffix kept. From rust-lang/rustc-demangle#27:
         t_nohash!(

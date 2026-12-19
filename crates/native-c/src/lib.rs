@@ -103,6 +103,15 @@ fn smoke_test() {
         // LLVM suffix
         ("_RNvC6_123foo3bar.llvm.A5310EB9", "123foo::bar", "123foo::bar"),
         ("_ZN9backtrace3foo17hbb467fcdaea5d79bE.llvm.A5310EB9", "backtrace::foo::hbb467fcdaea5d79b", "backtrace::foo"),
+        // vendor-specific suffixes
+        ("_RC3foo.汉字", "foo.汉字", "foo.汉字"),
+        ("_ZN3fooE.汉字", "foo.汉字", "foo.汉字"),
+        ("_RC3foo$試験", "foo$試験", "foo$試験"),
+        ("_ZN3fooE$試験", "foo$試験", "foo$試験"),
+        ("_RC3foo.汉 字", "foo", "foo"),
+        ("_RC3foo.汉字.llvm.AA", "foo.汉字.llvm.AA", "foo.汉字.llvm.AA"),
+        ("_RC3foé", "_RC3foé", "_RC3foé"),
+        ("_ZN3foéE.汉字", "_ZN3foéE.汉字", "_ZN3foéE.汉字"),
         // other suffix
         ("_RNvC6_123foo3bar.i", "123foo::bar.i", "123foo::bar.i"),
         ("_ZN9backtrace3foo17hbb467fcdaea5d79bE.i", "backtrace::foo::hbb467fcdaea5d79b.i", "backtrace::foo.i"),
