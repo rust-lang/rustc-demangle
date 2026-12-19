@@ -253,7 +253,7 @@ impl<'a> Demangle<'a> {
 }
 
 fn is_symbol_like(s: &str) -> bool {
-    s.chars().all(|c| !c.is_whitespace() && !c.is_control())
+    s.bytes().all(|b| !b.is_ascii_control() && b != b' ')
 }
 
 impl<'a> fmt::Display for DemangleStyle<'a> {
@@ -509,6 +509,8 @@ mod tests {
         t!("_ZN3fooE.汉字", "foo.汉字");
         t!("_RC3foo.汉字", "foo.汉字");
         t!("_RC3foo.part.汉字", "foo.part.汉字");
+        t!("_RC3foo.汉 字", "foo");
+        t!("_RC3foo.汉字.llvm.AA", "foo.汉字.llvm.AA");
 
         // Dot suffix kept. From rust-lang/rustc-demangle#27:
         t_nohash!(

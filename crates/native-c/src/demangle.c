@@ -76,14 +76,13 @@ static bool unicode_isgraphemextend(uint32_t ch) {
     return false;
 }
 
-static bool str_isascii(const char *s, size_t s_len) {
+static size_t ascii_prefix_len(const char *s, size_t s_len) {
     for (size_t i = 0; i < s_len; i++) {
         if (s[i] & 0x80) {
-            return false;
+            return i;
         }
     }
-
-    return true;
+    return s_len;
 }
 
 typedef enum {
@@ -157,9 +156,7 @@ NODISCARD static demangle_status rust_demangle_v0_demangle(const char *s, size_t
         return DemangleInvalid;
     }
 
-    if (!str_isascii(inner, inner_len)) {
-        return DemangleInvalid;
-    }
+    inner_len = ascii_prefix_len(inner, inner_len);
 
     struct parser parser = { inner, inner_len, 0, 0 };
 
@@ -1699,9 +1696,7 @@ NODISCARD static demangle_status rust_demangle_legacy_demangle(const char *s, si
         return DemangleInvalid;
     }
 
-    if (!str_isascii(inner, inner_len)) {
-        return DemangleInvalid;
-    }
+    inner_len = ascii_prefix_len(inner, inner_len);
 
     size_t elements = 0;
     const char *chars = inner;
@@ -1888,10 +1883,10 @@ NODISCARD static overflow_status rust_demangle_legacy_display_demangle(struct de
 }
 
 static bool is_symbol_like(const char *s, size_t len) {
-    // rust-demangle definition of symbol like: control characters and space are not symbol-like, all else is
+    // Like Rust, reject ASCII control characters and spaces in dot suffixes.
     for (size_t i = 0; i < len; i++) {
-        char ch = s[i];
-        if (!(ch >= 0x21 && ch <= 0x7e)) {
+        unsigned char ch = s[i];
+        if (ch <= 0x20 || ch == 0x7f) {
             return false;
         }
     }
@@ -1900,29 +1895,7 @@ static bool is_symbol_like(const char *s, size_t len) {
 
 void rust_demangle_demangle(const char *s, struct demangle *res)
 {
-    // During ThinLTO LLVM may import and rename internal symbols, so strip out
-    // those endings first as they're one of the last manglings applied to symbol
-    // names.
-    const char *llvm = ".llvm.";
-    const char *found_llvm = strstr(s, llvm);
     size_t s_len = strlen(s);
-    if (found_llvm) {
-        const char *all_hex_ptr = found_llvm + strlen(".llvm.");
-        bool all_hex = true;
-        for (;*all_hex_ptr;all_hex_ptr++) {
-            if (!(('0' <= *all_hex_ptr && *all_hex_ptr <= '9') ||
-                  ('A' <= *all_hex_ptr && *all_hex_ptr <= 'F') ||
-                  *all_hex_ptr == '@')) {
-                all_hex = false;
-                break;
-            }
-        }
-
-        if (all_hex) {
-            s_len = found_llvm - s;
-        }
-    }
-
     const char *suffix;
     struct demangle_legacy legacy;
     demangle_status st = rust_demangle_legacy_demangle(s, s_len, &legacy, &suffix);
@@ -1965,13 +1938,17 @@ void rust_demangle_demangle(const char *s, struct demangle *res)
         }
     }
 
-    // Output like LLVM IR adds extra period-delimited words. See if
-    // we are in that case and save the trailing words if so.
     if (res->suffix_len) {
-        if (res->suffix[0] == '.' && is_symbol_like(res->suffix, res->suffix_len)) {
-            // Keep the suffix
-        } else {
-            // Reset the suffix and invalidate the demangling
+        if (res->suffix[0] == '.') {
+            // Only strip a ThinLTO suffix if it is the entire suffix.
+            if (strncmp(res->suffix, ".llvm.", 6) == 0 &&
+                strspn(res->suffix + 6, "0123456789ABCDEF@") == res->suffix_len - 6) {
+                res->original_len -= res->suffix_len;
+                res->suffix_len = 0;
+            } else if (!is_symbol_like(res->suffix, res->suffix_len)) {
+                res->suffix_len = 0;
+            }
+        } else if (res->suffix[0] != '$') {
             res->style = DemangleStyleUnknown;
             res->suffix_len = 0;
         }
