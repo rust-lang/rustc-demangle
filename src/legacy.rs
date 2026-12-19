@@ -63,13 +63,6 @@ pub fn demangle(s: &str) -> Result<(Demangle<'_>, &str), ()> {
         return Err(());
     };
 
-    // FIXME: This check is overzealous! Vendor-specific suffixes should not have any character
-    //        restrictions.
-    // only work with ascii text
-    if inner.bytes().any(|c| c & 0x80 != 0) {
-        return Err(());
-    }
-
     let mut elements = 0;
     let mut chars = inner.chars();
     let mut c = chars.next().ok_or(())?;
@@ -90,6 +83,9 @@ pub fn demangle(s: &str) -> Result<(Demangle<'_>, &str), ()> {
         // `c` already contains the first character of this identifier, skip it and
         // all the other characters of this identifier, to reach the next element.
         for _ in 0..len {
+            if !c.is_ascii() {
+                return Err(());
+            }
             c = chars.next().ok_or(())?;
         }
 

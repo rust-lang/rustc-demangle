@@ -58,12 +58,12 @@ pub fn demangle(s: &str) -> Result<(Demangle<'_>, &str), ParseError> {
         _ => return Err(ParseError::Invalid),
     }
 
-    // FIXME: This check is overzealous! Vendor-specific suffixes don't have any character
-    //        restrictions. Strictly speaking, they don't even need to be valid UTF-8.
-    // only work with ascii text
-    if inner.bytes().any(|c| c & 0x80 != 0) {
-        return Err(ParseError::Invalid);
-    }
+    // The parser indexes by byte, but a vendor suffix may contain non-ASCII text.
+    let ascii_len = inner
+        .bytes()
+        .position(|b| !b.is_ascii())
+        .unwrap_or(inner.len());
+    let ascii = &inner[..ascii_len];
 
     // Verify that the symbol is indeed a valid path.
     let try_parse_path = |parser| {
@@ -78,7 +78,7 @@ pub fn demangle(s: &str) -> Result<(Demangle<'_>, &str), ParseError> {
         dummy_printer.parser
     };
     let mut parser = Parser {
-        sym: inner,
+        sym: ascii,
         next: 0,
         depth: 0,
     };
@@ -89,7 +89,7 @@ pub fn demangle(s: &str) -> Result<(Demangle<'_>, &str), ParseError> {
         parser = try_parse_path(parser)?;
     }
 
-    Ok((Demangle { inner }, &parser.sym[parser.next..]))
+    Ok((Demangle { inner: ascii }, &inner[parser.next..]))
 }
 
 impl<'s> fmt::Display for Demangle<'s> {
